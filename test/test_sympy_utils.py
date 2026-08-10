@@ -1146,6 +1146,53 @@ class TestSympyFunctions(TestCase):
                 self.assertEqual(actual, expected)
                 self.assertTrue(0 <= actual < nv * nv)
 
+    def test_floordiv_nested_fold_requires_positive_divisor(self):
+        # floor(floor(a / b) / c) == floor(a / (b * c)) only holds for c > 0,
+        # so the fold must not fire for a negative or unknown-sign divisor.
+        x = sympy.Symbol("x", integer=True)
+        pos = sympy.Symbol("p", integer=True, positive=True)
+        unknown = sympy.Symbol("u", integer=True)
+
+        self.assertEqual(FloorDiv(FloorDiv(x, 2), 3), FloorDiv(x, 6))
+        self.assertEqual(FloorDiv(FloorDiv(x, -2), 3), FloorDiv(x, -6))
+        self.assertEqual(FloorDiv(FloorDiv(x, 2), pos), FloorDiv(x, 2 * pos))
+        self.assertIsInstance(FloorDiv(FloorDiv(x, 2), -3).base, FloorDiv)
+        self.assertIsInstance(FloorDiv(FloorDiv(x, 2), unknown).base, FloorDiv)
+
+        for b in (-6, -4, -1, 1, 4, 6):
+            for c in (-6, -4, -1, 1, 4, 6):
+                expr = FloorDiv(FloorDiv(x, b), c)
+                for v in range(-30, 31):
+                    self.assertEqual(
+                        int(expr.subs(x, v)),
+                        (v // b) // c,
+                        msg=f"FloorDiv(FloorDiv(x, {b}), {c}) at x={v}, expr={expr}",
+                    )
+
+    def test_modular_indexing_nested_fold_requires_positive_divisor(self):
+        # Same identity, and same restriction, as the FloorDiv fold above.
+        x = sympy.Symbol("x", integer=True)
+
+        self.assertEqual(
+            ModularIndexing(FloorDiv(x, 4), 1, 64), ModularIndexing(x, 4, 64)
+        )
+        self.assertEqual(
+            ModularIndexing(FloorDiv(x, 4), 2, 64), ModularIndexing(x, 8, 64)
+        )
+        self.assertIsInstance(ModularIndexing(FloorDiv(x, 4), -2, 64).args[0], FloorDiv)
+
+        for b in (-4, -2, 2, 4):
+            for d in (-4, -2, 2, 4):
+                for m in (2, 3, 5):
+                    expr = ModularIndexing(FloorDiv(x, b), d, m)
+                    for v in range(-20, 21):
+                        self.assertEqual(
+                            int(expr.subs(x, v)),
+                            ((v // b) // d) % m,
+                            msg=f"ModularIndexing(FloorDiv(x, {b}), {d}, {m}) "
+                            f"at x={v}, expr={expr}",
+                        )
+
 
 class TestSingletonInt(TestCase):
     def test_basic(self):

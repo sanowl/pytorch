@@ -271,7 +271,11 @@ class FloorDiv(sympy.Function):
                 return sympy.Integer(math.floor(r))
         if isinstance(base, sympy.Integer) and isinstance(divisor, sympy.Integer):
             return sympy.Integer(int(base) // int(divisor))
-        if isinstance(base, FloorDiv):
+        # floor(floor(a / b) / c) == floor(a / (b * c)) needs c > 0; it comes from
+        # floor(floor(y) / c) == floor(y / c), which only holds for positive
+        # integer c. The sign of b is irrelevant. For example a = -1, b = -6,
+        # c = -6 gives (-1 // -6) // -6 == 0 but -1 // 36 == -1.
+        if isinstance(base, FloorDiv) and divisor.is_positive:
             return FloorDiv(base.args[0], base.args[1] * divisor)
 
         # Expands (x + y) // b into x // b + y // b.
@@ -382,7 +386,10 @@ class ModularIndexing(sympy.Function):
             if len(new_terms) != len(base.args) and all_nonnegative:
                 return ModularIndexing(sum(new_terms), divisor, modulus)
 
-        if isinstance(base, FloorDiv):
+        # Same positivity requirement as the nested fold in FloorDiv.eval: this
+        # rewrites floor(floor(a / b) / divisor) into floor(a / (b * divisor)),
+        # which only holds for positive divisor.
+        if isinstance(base, FloorDiv) and divisor.is_positive:
             return ModularIndexing(base.args[0], base.args[1] * divisor, modulus)
 
         return None
