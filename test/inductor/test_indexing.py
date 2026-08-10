@@ -233,6 +233,12 @@ class TestIndexingSimplification(InductorTestCase):
         expr = ModularIndexing(ModularIndexing(i2, 1, 28) + 1, 7, 4)
         self.assertEqual(sizevars.simplify_with_ranges(expr, var_ranges), expr)
 
+        # ...but only for a positive d2. `m % d2` takes its sign from d2, so it
+        # holds for negative d2 as well, and folding one would yield a
+        # ModularIndexing with a negative modulus.
+        expr = FloorDiv(ModularIndexing(i2, 1, 4), -2)
+        self.assertEqual(sizevars.simplify_with_ranges(expr, {}), expr)
+
         var_ranges = {i0: 4096, r3: 256}
         p = r3 + 256 * i0
         expr = (

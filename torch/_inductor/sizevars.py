@@ -396,7 +396,15 @@ class SizeVarAllocator:
             if statically_known(base >= 0) and statically_known(base < divisor):
                 return sympy.S.Zero
             # FloorDiv(ModularIndexing(b, d1, m), d2) = ModularIndexing(b, d1*d2, m//d2)
-            if isinstance(base, ModularIndexing) and isinstance(divisor, sympy.Integer):
+            # Only valid for a positive d2, as with the nested folds in
+            # FloorDiv.eval. `m % d2` takes its sign from d2, so it does not rule
+            # out a negative divisor on its own, and folding one produces a
+            # ModularIndexing with a negative modulus.
+            if (
+                isinstance(base, ModularIndexing)
+                and isinstance(divisor, sympy.Integer)
+                and divisor > 0
+            ):
                 b, d1, m = base.args
                 if m % divisor == 0:
                     return ModularIndexing(b, d1 * divisor, FloorDiv(m, divisor))
