@@ -113,11 +113,15 @@ def _try_isolate_lhs(
         lhs, rhs = e.args
         other = sympy.Mul(*[a for a in lhs.args if not a.has(thing)])
 
-        # If we can't tell whether 'other' is negative or positive, we do nothing.
-        # That is because we don't know whether we have mirror the operation or not.
-        # We also divide only when we know 'rhs' is not zero.
-        if not (isinstance(e, INEQUALITY_TYPES) and other.is_negative is None) and not (
-            not isinstance(e, INEQUALITY_TYPES) and rhs.is_zero
+        # For an inequality we need the strict sign of 'other'. An unknown sign
+        # means we don't know whether to mirror the operation, and a factor that
+        # may be zero cannot be divided out at all: 0 * x <= 0 holds for every x,
+        # while x <= 0 does not.
+        # For an equality we only divide when we know 'rhs' is not zero.
+        if (
+            bool(other.is_positive or other.is_negative)
+            if isinstance(e, INEQUALITY_TYPES)
+            else not rhs.is_zero
         ):
             # Divide both sides by 'other'.
             lhs = lhs / other

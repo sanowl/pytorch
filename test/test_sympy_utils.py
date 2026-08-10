@@ -866,6 +866,22 @@ class TestSympySolve(TestCase):
             e = try_solve(case, a)
             self.assertEqual(e, None)
 
+    def test_give_up_on_possibly_zero_factor(self):
+        # A nonnegative coefficient may still be zero, and an inequality cannot
+        # be divided by zero: 0 * a <= 0 holds for every a, while a <= 0 does
+        # not. Knowing the factor is not negative is therefore not enough.
+        a = sympy.Symbol("a", integer=True)
+        maybe_zero = sympy.Symbol("q", integer=True, nonnegative=True)
+        positive = sympy.Symbol("p", integer=True, positive=True)
+
+        for op in (sympy.Lt, sympy.Le, sympy.Gt, sympy.Ge):
+            self.assertEqual(try_solve(op(maybe_zero * a, 0), a), None)
+
+            # a strictly positive factor is still divided out
+            r = try_solve(op(positive * a, 0), a)
+            self.assertNotEqual(r, None)
+            self.assertEqual(r[0], op(a, 0))
+
     @parametrize_relational_types()
     def test_noop(self, op):
         a, b, _ = self._create_integer_symbols()
