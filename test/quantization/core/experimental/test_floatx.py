@@ -1,6 +1,7 @@
 # Owner(s): ["oncall: quantization"]
 
 import copy
+import math
 import struct
 import unittest
 
@@ -193,22 +194,35 @@ def simulate_fp8_precision(input, variant):
     return vals * signs
 
 
-def _round_e8m0_rne(biased_exponent, lsb, g, r, s):
-    round_up = False
+def _e8m0_encode(val):
+    """Nearest e8m0 encoding of a float32 value, derived from the value itself.
 
-    # apply g,r,s rounding rules for RNE rounding
-    if g == 1:
-        if (r == 1) or (s == 1):
-            round_up = True
-        else:
-            if lsb:
-                round_up = True
+    e8m0 stores only a biased exponent: X in [0, 254] encodes 2**(X - 127) and
+    X == 255 is NaN.  There is no zero, no sign and no mantissa, so casting is
+    a round-to-nearest onto the powers of two.  Exact ties round up, and
+    rounding up off the top saturates to NaN.
 
-    # round up if necessary
-    if round_up:
-        biased_exponent += 1
+    Deliberately written in terms of the value rather than the mantissa bits:
+    an oracle that reproduces the cast's own bit manipulation cannot catch a
+    wrong rounding boundary.
+    """
+    val = abs(val)
+    if math.isnan(val) or math.isinf(val):
+        return 255
+    if val == 0.0:
+        return 0
+    # frexp/ldexp are exact, so binade and midpoint carry no rounding error
+    _, exp = math.frexp(val)
+    binade = exp - 1  # 2**binade <= val < 2**(binade + 1)
+    if val >= math.ldexp(1.5, binade):
+        binade += 1
+    return min(max(binade + 127, 0), 255)
 
-    return biased_exponent
+
+def _e8m0_decode(x):
+    if x == 255:
+        return float("nan")
+    return math.ldexp(1.0, x - 127)
 
 
 ROUND_TRIP_TEST_CASES = (
@@ -276,58 +290,44 @@ class TestFloat8Dtype(TestCase):
 
     def test_float8_e8m0fnu_rne_rounding(self, device):
         """
-        For every possible e8m0 exponent (256 options) and for every possible
-        g, r, s bits of the float32 mantissa, verify that RNE rounding is
-        correctly applied when casting from float32 to e8m0
+        For every possible e8m0 exponent (256 options) and for a set of float32
+        mantissas that brackets the rounding boundary, verify that RNE rounding
+        is correctly applied when casting from float32 to e8m0.
 
         Note: this code is morally similar to `test_cast_round_trip`, but
         IMO simpler to special case e8m0 here.
+
+        Comparisons are exact.  The values under test go down to 2**-127, so
+        the default tolerances would accept a factor-of-two error for every
+        exponent below roughly 110 and make most of this test vacuous.
         """
+        # guard/round/sticky combinations, as before
+        mantissas = {grs << 20 for grs in range(8)}
+        # the boundary itself, and either side of it, at full mantissa
+        # resolution.  For a subnormal input the significand is not normalized,
+        # so the boundary sits at 0x600000 rather than at 0x400000.
+        mantissas.update(
+            {1, 0x3FFFFF, 0x400001, 0x4FFFFF, 0x5FFFFF, 0x600001, 0x7FFFFF}
+        )
 
         for biased_exponent in range(256):
-            # iterate through all the possible options of guard, round, sticky bits
-            # for the current exponent
-            for grs in range(8):
-                # create a positive floating point number with the specified exponent
-                # and mantissa guard, round, sticky bits
-                uint32_t_start = (biased_exponent << 23) + (grs << 20)
-                fp32_start = _int_bits_to_float(uint32_t_start)
+            for mantissa in sorted(mantissas):
+                fp32_start = _int_bits_to_float((biased_exponent << 23) + mantissa)
+                expected = _e8m0_decode(_e8m0_encode(fp32_start))
 
-                # create an RNE rounded version of the exponent
-                if biased_exponent == 255:
-                    new_biased_exponent = biased_exponent
-                else:
-                    lsb = biased_exponent > 0
-                    g = grs >> 2
-                    r = (grs >> 1) & 0b1
-                    s = grs & 0b1
-                    new_biased_exponent = _round_e8m0_rne(biased_exponent, lsb, g, r, s)
-
-                # create an RNE rounded version of the float
-                fp32_e8m0_fp32_emulated = _int_bits_to_float(new_biased_exponent << 23)
-
-                # now, do the same in PyTorch and see if results match
                 fp32_pt_start = torch.full(
                     (1,), fp32_start, device=device, dtype=torch.float
                 )
                 fp32_pt_e8m0 = fp32_pt_start.to(torch.float8_e8m0fnu)
-                fp32_pt_e8m0_fp32 = fp32_pt_e8m0.to(torch.float)
-
-                expected = fp32_e8m0_fp32_emulated
-                if biased_exponent == 254 and grs >= 4:
-                    # special case rounding up from the largest representable float32 exponent, which
-                    # saturates to nan
-                    expected = float("nan")
-                elif biased_exponent == 255:
-                    # special case inf and nan, which becomes nan
-                    expected = float("nan")
-
-                actual = fp32_pt_e8m0_fp32.item()
+                actual = fp32_pt_e8m0.to(torch.float).item()
 
                 self.assertEqual(
                     expected,
                     actual,
-                    lambda msg: f"{msg}\nexpected: {expected}, actual: {actual}",
+                    atol=0,
+                    rtol=0,
+                    msg=f"exponent {biased_exponent} mantissa {mantissa:#08x} "
+                    f"({fp32_start!r}): expected {expected!r}, actual {actual!r}",
                 )
 
     @dtypes(*FLOAT8_DTYPES)

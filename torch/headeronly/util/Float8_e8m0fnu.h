@@ -71,6 +71,17 @@ inline C10_HOST_DEVICE uint8_t fp8e8m0fnu_from_fp32_value(float f) {
     return exponent;
   }
 
+  // A subnormal float32 has no implied leading one, so its significand is not
+  // normalized and the fixed guard/round/sticky positions used below do not
+  // line up with the rounding boundary. Every subnormal is below 2^-126, so
+  // the only candidates are the two smallest e8m0 values, 2^-127 (0) and
+  // 2^-126 (1); select by comparing against their midpoint 1.5 * 2^-127, which
+  // is mantissa 0x600000. Ties round up, matching the normalized path below.
+  // Zero has no e8m0 encoding and clamps to 2^-127.
+  if (exponent == 0) {
+    return (f_bits & 0x7FFFFF) >= 0x600000;
+  }
+
   // next, we use guard, round, sticky bits and the LSB to implement round to
   // nearest, with ties to even
 
